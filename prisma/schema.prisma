@@ -1,0 +1,103 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum AuditStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum Engine {
+  CHATGPT
+  PERPLEXITY
+  GEMINI
+}
+
+model Brand {
+  id          String       @id @default(cuid()) @db.VarChar(30)
+  name        String       @db.VarChar(191)
+  domain      String       @unique @db.VarChar(255)
+  description String?      @db.Text
+  competitors Competitor[]
+  audits      Audit[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Competitor {
+  id        String   @id @default(cuid()) @db.VarChar(30)
+  brandId   String   @db.VarChar(30)
+  name      String   @db.VarChar(191)
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([brandId, name])
+  @@index([brandId])
+}
+
+model Audit {
+  id            String        @id @default(cuid()) @db.VarChar(30)
+  brandId       String        @db.VarChar(30)
+  status        AuditStatus   @default(QUEUED)
+  country       String        @default("us") @db.VarChar(10)
+  language      String        @default("en") @db.VarChar(10)
+  repeatCount   Int           @default(2)
+  responseCount Int
+  errorMessage  String?       @db.Text
+  brand         Brand         @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  prompts       AuditPrompt[]
+  engines       AuditEngine[]
+  answers       Answer[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  completedAt   DateTime?
+
+  @@index([brandId, createdAt])
+  @@index([status, createdAt])
+}
+
+model AuditPrompt {
+  id        String   @id @default(cuid()) @db.VarChar(30)
+  auditId   String   @db.VarChar(30)
+  text      String   @db.Text
+  position  Int
+  audit     Audit    @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  answers   Answer[]
+  createdAt DateTime @default(now())
+
+  @@unique([auditId, position])
+  @@index([auditId])
+}
+
+model AuditEngine {
+  auditId   String   @db.VarChar(30)
+  engine    Engine
+  audit     Audit    @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([auditId, engine])
+}
+
+model Answer {
+  id          String      @id @default(cuid()) @db.VarChar(30)
+  auditId     String      @db.VarChar(30)
+  promptId    String      @db.VarChar(30)
+  engine      Engine
+  model       String?     @db.VarChar(191)
+  content     String      @db.LongText
+  citations   Json?
+  rawResponse Json?
+  audit       Audit       @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  prompt      AuditPrompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  executedAt  DateTime    @default(now())
+
+  @@index([auditId, engine])
+  @@index([promptId])
+}
