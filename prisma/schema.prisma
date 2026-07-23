@@ -20,15 +20,44 @@ enum Engine {
   GEMINI
 }
 
+model User {
+  id           String    @id @default(cuid()) @db.VarChar(30)
+  name         String    @db.VarChar(100)
+  email        String    @unique @db.VarChar(191)
+  passwordHash String    @db.VarChar(255)
+  sessions     Session[]
+  brands       Brand[]
+  audits       Audit[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model Session {
+  id        String   @id @default(cuid()) @db.VarChar(30)
+  userId    String   @db.VarChar(30)
+  tokenHash String   @unique @db.Char(64)
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
 model Brand {
   id          String       @id @default(cuid()) @db.VarChar(30)
+  userId      String       @db.VarChar(30)
   name        String       @db.VarChar(191)
-  domain      String       @unique @db.VarChar(255)
+  domain      String       @db.VarChar(255)
   description String?      @db.Text
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   competitors Competitor[]
   audits      Audit[]
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
+
+  @@unique([userId, domain])
+  @@index([userId])
 }
 
 model Competitor {
@@ -44,6 +73,7 @@ model Competitor {
 
 model Audit {
   id            String        @id @default(cuid()) @db.VarChar(30)
+  userId        String        @db.VarChar(30)
   brandId       String        @db.VarChar(30)
   status        AuditStatus   @default(QUEUED)
   country       String        @default("us") @db.VarChar(10)
@@ -51,6 +81,7 @@ model Audit {
   repeatCount   Int           @default(2)
   responseCount Int
   errorMessage  String?       @db.Text
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   brand         Brand         @relation(fields: [brandId], references: [id], onDelete: Restrict)
   prompts       AuditPrompt[]
   engines       AuditEngine[]
@@ -60,6 +91,7 @@ model Audit {
   completedAt   DateTime?
 
   @@index([brandId, createdAt])
+  @@index([userId, createdAt])
   @@index([status, createdAt])
 }
 

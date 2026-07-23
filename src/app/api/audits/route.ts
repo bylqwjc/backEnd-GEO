@@ -1,21 +1,34 @@
 import { Prisma } from "@prisma/client"
+import type { NextRequest } from "next/server"
 
 import { createAuditSchema } from "@/lib/audit-input"
 import { createAudit, listAudits } from "@/lib/audits"
 import { apiJson, preflightResponse } from "@/lib/cors"
+import { getRequestUser } from "@/lib/session-cookie"
 
 export const runtime = "nodejs"
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    return apiJson({ data: await listAudits() })
+    const user = await getRequestUser(request)
+    if (!user) return apiJson({ error: "未登录。" }, { status: 401 })
+    return apiJson({ data: await listAudits(user.id) })
   } catch (error) {
     console.error("Failed to list audits", error)
     return apiJson({ error: "Database is unavailable." }, { status: 503 })
   }
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  let user
+  try {
+    user = await getRequestUser(request)
+  } catch (error) {
+    console.error("Failed to load session", error)
+    return apiJson({ error: "数据库暂时不可用。" }, { status: 503 })
+  }
+  if (!user) return apiJson({ error: "未登录。" }, { status: 401 })
+
   let body: unknown
   try {
     body = await request.json()
@@ -32,7 +45,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const audit = await createAudit(parsed.data)
+    const audit = await createAudit(parsed.data, user.id)
     return apiJson(
       {
         id: audit.id,

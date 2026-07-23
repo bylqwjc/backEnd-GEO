@@ -14,7 +14,7 @@ function normalizeDomain(value: string) {
   return url.origin.toLowerCase()
 }
 
-export async function createAudit(input: CreateAuditInput) {
+export async function createAudit(input: CreateAuditInput, userId: string) {
   const domain = normalizeDomain(input.domain)
   const competitors = [...new Set(input.competitors.map((name) => name.trim()))]
   const engines = [...new Set(input.engines)]
@@ -22,12 +22,13 @@ export async function createAudit(input: CreateAuditInput) {
 
   return prisma.$transaction(async (transaction) => {
     const brand = await transaction.brand.upsert({
-      where: { domain },
+      where: { userId_domain: { userId, domain } },
       update: {
         name: input.brand,
         description: input.description || null,
       },
       create: {
+        userId,
         name: input.brand,
         domain,
         description: input.description || null,
@@ -43,6 +44,7 @@ export async function createAudit(input: CreateAuditInput) {
 
     return transaction.audit.create({
       data: {
+        userId,
         brandId: brand.id,
         country: input.country,
         language: input.language,
@@ -64,8 +66,9 @@ export async function createAudit(input: CreateAuditInput) {
   })
 }
 
-export function listAudits() {
+export function listAudits(userId: string) {
   return prisma.audit.findMany({
+    where: { userId },
     take: 50,
     orderBy: { createdAt: "desc" },
     include: {
@@ -76,9 +79,9 @@ export function listAudits() {
   })
 }
 
-export function getAudit(id: string) {
-  return prisma.audit.findUnique({
-    where: { id },
+export function getAudit(id: string, userId: string) {
+  return prisma.audit.findFirst({
+    where: { id, userId },
     include: {
       brand: { include: { competitors: true } },
       prompts: { orderBy: { position: "asc" } },
