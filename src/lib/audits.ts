@@ -1,13 +1,8 @@
-import { Engine } from "@prisma/client"
+import { DetectionTaskStatus } from "@prisma/client"
 
 import type { CreateAuditInput } from "@/lib/audit-input"
+import { getPlatformDefinition } from "@/domain/platforms"
 import { prisma } from "@/lib/prisma"
-
-const engineMap = {
-  chatgpt: Engine.CHATGPT,
-  perplexity: Engine.PERPLEXITY,
-  gemini: Engine.GEMINI,
-} as const
 
 function normalizeDomain(value: string) {
   const url = new URL(value)
@@ -17,8 +12,8 @@ function normalizeDomain(value: string) {
 export async function createAudit(input: CreateAuditInput, userId: string) {
   const domain = normalizeDomain(input.domain)
   const competitors = [...new Set(input.competitors.map((name) => name.trim()))]
-  const engines = [...new Set(input.engines)]
-  const responseCount = input.prompts.length * engines.length * input.repeatCount
+  const platforms = [...new Set(input.engines)].map(getPlatformDefinition)
+  const responseCount = input.prompts.length * platforms.length * input.repeatCount
 
   return prisma.$transaction(async (transaction) => {
     const brand = await transaction.brand.upsert({
@@ -42,7 +37,7 @@ export async function createAudit(input: CreateAuditInput, userId: string) {
       })
     }
 
-    return transaction.audit.create({
+    const audit = await transaction.audit.create({
       data: {
         userId,
         brandId: brand.id,
@@ -50,13 +45,62 @@ export async function createAudit(input: CreateAuditInput, userId: string) {
         language: input.language,
         repeatCount: input.repeatCount,
         responseCount,
+        totalTasks: responseCount,
+        configurationSnapshot: {
+          platforms: input.engines,
+          country: input.country,
+          language: input.language,
+          repeatCount: input.repeatCount,
+          prompts: input.prompts,
+          metricsVersion: "v1",
+        },
         prompts: {
-          create: input.prompts.map((text, position) => ({ text, position })),
+          create: input.prompts.map((text, position) => ({
+            text,
+            position,
+            snapshot: { text },
+          })),
         },
         engines: {
-          create: engines.map((engine) => ({ engine: engineMap[engine] })),
+          create: platforms.map(({ engine }) => ({ engine })),
         },
       },
+      include: {
+        brand: { include: { competitors: true } },
+        prompts: { orderBy: { position: "asc" } },
+        engines: true,
+      },
+    })
+
+    await transaction.detectionTask.createMany({
+      data: audit.prompts.flatMap((prompt) =>
+        platforms.flatMap((platform) =>
+          Array.from({ length: input.repeatCount }, (_, sampleIndex) => ({
+            auditId: audit.id,
+            promptId: prompt.id,
+            engine: platform.engine,
+            collectionMethod: platform.defaultCollectionMethod,
+            country: input.country,
+            language: input.language,
+            searchEnabled: false,
+            sampleIndex,
+            status: DetectionTaskStatus.WAITING_MANUAL,
+            idempotencyKey: [
+              audit.id,
+              prompt.id,
+              platform.engine,
+              input.country,
+              input.language,
+              sampleIndex,
+            ].join(":"),
+          })),
+        ),
+      ),
+    })
+
+    return transaction.audit.update({
+      where: { id: audit.id },
+      data: { status: "WAITING_MANUAL" },
       include: {
         brand: { include: { competitors: true } },
         prompts: { orderBy: { position: "asc" } },
@@ -86,6 +130,7 @@ export function getAudit(id: string, userId: string) {
       brand: { include: { competitors: true } },
       prompts: { orderBy: { position: "asc" } },
       engines: true,
+      detectionTasks: { orderBy: { createdAt: "asc" } },
       answers: { orderBy: { executedAt: "asc" } },
     },
   })

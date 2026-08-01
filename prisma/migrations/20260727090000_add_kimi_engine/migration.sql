@@ -1,0 +1,12 @@
+-- AlterTable
+ALTER TABLE `AuditEngine` DROP PRIMARY KEY,
+    MODIFY `engine` ENUM('CHATGPT', 'PERPLEXITY', 'GEMINI', 'DEEPSEEK', 'KIMI', 'DOUBAO', 'YUANBAO') NOT NULL,
+    ADD PRIMARY KEY (`auditId`, `engine`);
+
+-- AlterTable
+ALTER TABLE `Answer`
+    MODIFY `engine` ENUM('CHATGPT', 'PERPLEXITY', 'GEMINI', 'DEEPSEEK', 'KIMI', 'DOUBAO', 'YUANBAO') NOT NULL;
+
+-- AlterTable
+ALTER TABLE `DetectionTask`
+    MODIFY `engine` ENUM('CHATGPT', 'PERPLEXITY', 'GEMINI', 'DEEPSEEK', 'KIMI', 'DOUBAO', 'YUANBAO') NOT NULL;

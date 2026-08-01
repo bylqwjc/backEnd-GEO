@@ -7,29 +7,200 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+enum ProjectStatus {
+  CONFIGURING
+  READY
+  RUNNING
+  OPTIMIZING
+  RETEST_READY
+  ARCHIVED
+}
+
 enum AuditStatus {
+  DRAFT
   QUEUED
   RUNNING
+  WAITING_MANUAL
+  ANALYZING
+  PARTIAL
   COMPLETED
   FAILED
+  CANCELLED
+}
+
+enum RunType {
+  BASELINE
+  RETEST
 }
 
 enum Engine {
   CHATGPT
   PERPLEXITY
   GEMINI
+  DEEPSEEK
+  KIMI
+  DOUBAO
+  YUANBAO
+}
+
+enum CollectionMethod {
+  API
+  MANUAL
+  IMPORT
+}
+
+enum DetectionTaskStatus {
+  QUEUED
+  RUNNING
+  WAITING_MANUAL
+  RETRYING
+  COLLECTED
+  ANALYZING
+  ANALYZED
+  REFUSED
+  FAILED
+  CANCELLED
+}
+
+enum EntityProfileStatus {
+  DRAFT
+  CONFIRMED
+}
+
+enum CrawlStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum QueryIntent {
+  CATEGORY_DISCOVERY
+  SCENARIO_SOLUTION
+  PAIN_SOLUTION
+  PRODUCT_COMPARISON
+  PURCHASE_DECISION
+  BRAND_VERIFICATION
+}
+
+enum FunnelStage {
+  AWARENESS
+  CONSIDERATION
+  DECISION
+}
+
+enum BusinessValue {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum QueryMatchType {
+  PRIMARY
+  SECONDARY
+  MISSING
+}
+
+enum IssueLayer {
+  DISCOVERABILITY
+  UNDERSTANDABILITY
+  RECALLABILITY
+  CITABILITY
+}
+
+enum Severity {
+  BLOCKER
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum IssueStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum OptimizationTaskType {
+  TECHNICAL
+  ENTITY
+  CONTENT
+  STRUCTURED_DATA
+  TRUST
+  EXTERNAL_SOURCE
+}
+
+enum OptimizationTaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  READY_TO_VERIFY
+  VERIFIED
+  REJECTED
+  DISMISSED
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  NEEDS_MANUAL
+}
+
+enum AnalysisReviewStatus {
+  AUTO_ACCEPTED
+  PENDING_REVIEW
+  REVIEWED
+}
+
+enum ComparisonOutcome {
+  IMPROVED
+  NO_SIGNIFICANT_CHANGE
+  DECLINED
+  NOT_COMPARABLE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  FROZEN
+}
+
+enum CreditLedgerType {
+  GRANT
+  RESERVE
+  CONSUME
+  RELEASE
+  ADJUST
+}
+
+enum ReportStatus {
+  PROCESSING
+  PARTIAL
+  COMPLETED
+  REANALYZING
 }
 
 model User {
-  id           String    @id @default(cuid()) @db.VarChar(30)
-  name         String    @db.VarChar(100)
-  email        String    @unique @db.VarChar(191)
-  passwordHash String    @db.VarChar(255)
-  sessions     Session[]
-  brands       Brand[]
-  audits       Audit[]
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id            String         @id @default(cuid()) @db.VarChar(30)
+  name          String         @db.VarChar(100)
+  email         String         @unique @db.VarChar(191)
+  passwordHash  String         @db.VarChar(255)
+  role          UserRole       @default(CUSTOMER)
+  sessions      Session[]
+  brands        Brand[]
+  audits        Audit[]
+  subscriptions Subscription[]
+  creditLedger  CreditLedger[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 }
 
 model Session {
@@ -45,19 +216,54 @@ model Session {
 }
 
 model Brand {
-  id          String       @id @default(cuid()) @db.VarChar(30)
-  userId      String       @db.VarChar(30)
-  name        String       @db.VarChar(191)
-  domain      String       @db.VarChar(255)
-  description String?      @db.Text
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  competitors Competitor[]
-  audits      Audit[]
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id                 String                 @id @default(cuid()) @db.VarChar(30)
+  userId             String                 @db.VarChar(30)
+  name               String                 @db.VarChar(191)
+  domain             String                 @db.VarChar(255)
+  description        String?                @db.Text
+  category           String?                @db.VarChar(191)
+  audience           String?                @db.Text
+  market             String?                @db.VarChar(30)
+  countries          Json?
+  languages          Json?
+  conversionGoal     String?                @db.VarChar(100)
+  status             ProjectStatus          @default(CONFIGURING)
+  archivedAt         DateTime?
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  competitors        Competitor[]
+  audits             Audit[]
+  entityProfiles     EntityProfileVersion[]
+  crawlRuns          CrawlRun[]
+  sourcePages        SourcePage[]
+  queryOpportunities QueryOpportunity[]
+  auditIssues        AuditIssue[]
+  optimizationTasks  OptimizationTask[]
+  comparisons        RetestComparison[]
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 
   @@unique([userId, domain])
-  @@index([userId])
+  @@index([userId, status])
+}
+
+model CrawlRun {
+  id              String         @id @default(cuid()) @db.VarChar(30)
+  brandId         String         @db.VarChar(30)
+  status          CrawlStatus    @default(QUEUED)
+  requestedUrl    String         @db.VarChar(1000)
+  maxPages        Int            @default(20)
+  discoveredPages Int            @default(0)
+  completedPages  Int            @default(0)
+  failedPages     Int            @default(0)
+  errorMessage    String?        @db.Text
+  brand           Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  snapshots       PageSnapshot[]
+  createdAt       DateTime       @default(now())
+  startedAt       DateTime?
+  completedAt     DateTime?
+
+  @@index([brandId, createdAt])
+  @@index([status, createdAt])
 }
 
 model Competitor {
@@ -71,41 +277,184 @@ model Competitor {
   @@index([brandId])
 }
 
+model EntityProfileVersion {
+  id            String              @id @default(cuid()) @db.VarChar(30)
+  brandId       String              @db.VarChar(30)
+  version       Int
+  status        EntityProfileStatus @default(DRAFT)
+  officialName  String              @db.VarChar(191)
+  companyName   String?             @db.VarChar(191)
+  aliases       Json
+  definition    String?             @db.Text
+  audiences     Json?
+  useCases      Json?
+  features      Json?
+  supported     Json?
+  pricing       Json?
+  verifiedFacts Json?
+  evidence      Json?
+  confirmedById String?             @db.VarChar(30)
+  confirmedAt   DateTime?
+  brand         Brand               @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  audits        Audit[]
+  createdAt     DateTime            @default(now())
+
+  @@unique([brandId, version])
+  @@index([brandId, status])
+}
+
+model SourcePage {
+  id            String             @id @default(cuid()) @db.VarChar(30)
+  brandId       String             @db.VarChar(30)
+  canonicalUrl  String             @db.VarChar(1000)
+  canonicalHash String             @db.Char(64)
+  originalUrl   String             @db.VarChar(1000)
+  pageType      String?            @db.VarChar(50)
+  brand         Brand              @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  snapshots     PageSnapshot[]
+  queryMappings QueryPageMapping[]
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@unique([brandId, canonicalHash])
+  @@index([brandId, pageType])
+}
+
+model PageSnapshot {
+  id                 String       @id @default(cuid()) @db.VarChar(30)
+  sourcePageId       String       @db.VarChar(30)
+  crawlRunId         String?      @db.VarChar(30)
+  statusCode         Int?
+  finalUrl           String?      @db.VarChar(1000)
+  responseTimeMs     Int?
+  contentType        String?      @db.VarChar(191)
+  title              String?      @db.Text
+  description        String?      @db.Text
+  h1                 String?      @db.Text
+  body               String?      @db.LongText
+  structuredData     Json?
+  canonical          String?      @db.VarChar(1000)
+  robots             Json?
+  language           String?      @db.VarChar(20)
+  internalLinks      Json?
+  contentFingerprint String?      @db.Char(64)
+  truncated          Boolean      @default(false)
+  errorCode          String?      @db.VarChar(100)
+  errorMessage       String?      @db.Text
+  sourcePage         SourcePage   @relation(fields: [sourcePageId], references: [id], onDelete: Cascade)
+  crawlRun           CrawlRun?    @relation(fields: [crawlRunId], references: [id], onDelete: SetNull)
+  auditIssues        AuditIssue[]
+  crawledAt          DateTime     @default(now())
+
+  @@index([sourcePageId, crawledAt])
+  @@index([crawlRunId, crawledAt])
+  @@index([contentFingerprint])
+}
+
+model QueryOpportunity {
+  id             String             @id @default(cuid()) @db.VarChar(30)
+  brandId        String             @db.VarChar(30)
+  text           String             @db.Text
+  normalizedText String             @db.VarChar(1000)
+  language       String             @db.VarChar(20)
+  country        String             @db.VarChar(20)
+  intent         QueryIntent
+  funnelStage    FunnelStage
+  businessValue  BusinessValue
+  valueReason    String?            @db.Text
+  targetAudience String?            @db.VarChar(500)
+  isBranded      Boolean            @default(false)
+  source         String             @db.VarChar(30)
+  enabled        Boolean            @default(true)
+  version        Int                @default(1)
+  brand          Brand              @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  pageMappings   QueryPageMapping[]
+  auditPrompts   AuditPrompt[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([brandId, enabled])
+  @@index([brandId, intent, businessValue])
+}
+
+model QueryPageMapping {
+  id                 String           @id @default(cuid()) @db.VarChar(30)
+  queryId            String           @db.VarChar(30)
+  sourcePageId       String?          @db.VarChar(30)
+  matchType          QueryMatchType
+  relevance          Float?
+  missingInformation Json?
+  analysisVersion    String           @db.VarChar(50)
+  query              QueryOpportunity @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  sourcePage         SourcePage?      @relation(fields: [sourcePageId], references: [id], onDelete: SetNull)
+  createdAt          DateTime         @default(now())
+
+  @@unique([queryId, sourcePageId, analysisVersion])
+  @@index([sourcePageId])
+}
+
 model Audit {
-  id            String        @id @default(cuid()) @db.VarChar(30)
-  userId        String        @db.VarChar(30)
-  brandId       String        @db.VarChar(30)
-  status        AuditStatus   @default(QUEUED)
-  country       String        @default("us") @db.VarChar(10)
-  language      String        @default("en") @db.VarChar(10)
-  repeatCount   Int           @default(2)
-  responseCount Int
-  errorMessage  String?       @db.Text
-  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  brand         Brand         @relation(fields: [brandId], references: [id], onDelete: Restrict)
-  prompts       AuditPrompt[]
-  engines       AuditEngine[]
-  answers       Answer[]
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  completedAt   DateTime?
+  id                     String                @id @default(cuid()) @db.VarChar(30)
+  userId                 String                @db.VarChar(30)
+  brandId                String                @db.VarChar(30)
+  entityProfileVersionId String?               @db.VarChar(30)
+  baselineAuditId        String?               @db.VarChar(30)
+  status                 AuditStatus           @default(QUEUED)
+  runType                RunType               @default(BASELINE)
+  country                String                @default("us") @db.VarChar(10)
+  language               String                @default("en") @db.VarChar(10)
+  repeatCount            Int                   @default(2)
+  responseCount          Int
+  totalTasks             Int                   @default(0)
+  completedTasks         Int                   @default(0)
+  failedTasks            Int                   @default(0)
+  reservedCredits        Int                   @default(0)
+  actualCredits          Int                   @default(0)
+  configurationSnapshot  Json?
+  metricsVersion         String                @default("v1") @db.VarChar(30)
+  idempotencyKey         String?               @unique @db.VarChar(191)
+  errorMessage           String?               @db.Text
+  user                   User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand                  Brand                 @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  entityProfileVersion   EntityProfileVersion? @relation(fields: [entityProfileVersionId], references: [id], onDelete: SetNull)
+  baselineAudit          Audit?                @relation("AuditRetests", fields: [baselineAuditId], references: [id], onDelete: SetNull)
+  retests                Audit[]               @relation("AuditRetests")
+  prompts                AuditPrompt[]
+  engines                AuditEngine[]
+  answers                Answer[]
+  detectionTasks         DetectionTask[]
+  optimizationTasks      OptimizationTask[]
+  reportVersions         ReportVersion[]
+  baselineComparisons    RetestComparison[]    @relation("BaselineComparison")
+  retestComparisons      RetestComparison[]    @relation("RetestComparison")
+  creditLedger           CreditLedger[]
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+  startedAt              DateTime?
+  completedAt            DateTime?
 
   @@index([brandId, createdAt])
   @@index([userId, createdAt])
   @@index([status, createdAt])
+  @@index([baselineAuditId])
 }
 
 model AuditPrompt {
-  id        String   @id @default(cuid()) @db.VarChar(30)
-  auditId   String   @db.VarChar(30)
-  text      String   @db.Text
-  position  Int
-  audit     Audit    @relation(fields: [auditId], references: [id], onDelete: Cascade)
-  answers   Answer[]
-  createdAt DateTime @default(now())
+  id                 String            @id @default(cuid()) @db.VarChar(30)
+  auditId            String            @db.VarChar(30)
+  queryOpportunityId String?           @db.VarChar(30)
+  text               String            @db.Text
+  position           Int
+  snapshot           Json?
+  audit              Audit             @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  queryOpportunity   QueryOpportunity? @relation(fields: [queryOpportunityId], references: [id], onDelete: SetNull)
+  answers            Answer[]
+  detectionTasks     DetectionTask[]
+  createdAt          DateTime          @default(now())
 
   @@unique([auditId, position])
   @@index([auditId])
+  @@index([queryOpportunityId])
 }
 
 model AuditEngine {
@@ -117,19 +466,280 @@ model AuditEngine {
   @@id([auditId, engine])
 }
 
+model DetectionTask {
+  id               String              @id @default(cuid()) @db.VarChar(30)
+  auditId          String              @db.VarChar(30)
+  promptId         String              @db.VarChar(30)
+  engine           Engine
+  platformProduct  String?             @db.VarChar(191)
+  collectionMethod CollectionMethod
+  country          String              @db.VarChar(20)
+  language         String              @db.VarChar(20)
+  searchEnabled    Boolean             @default(false)
+  sampleIndex      Int                 @default(0)
+  status           DetectionTaskStatus @default(QUEUED)
+  attemptCount     Int                 @default(0)
+  idempotencyKey   String              @unique @db.VarChar(191)
+  errorCode        String?             @db.VarChar(100)
+  errorMessage     String?             @db.Text
+  claimedById      String?             @db.VarChar(30)
+  claimedAt        DateTime?
+  claimExpiresAt   DateTime?
+  audit            Audit               @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  prompt           AuditPrompt         @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  answers          Answer[]
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  startedAt        DateTime?
+  completedAt      DateTime?
+
+  @@index([auditId, status])
+  @@index([status, engine, createdAt])
+  @@index([claimedById, claimExpiresAt])
+}
+
 model Answer {
-  id          String      @id @default(cuid()) @db.VarChar(30)
-  auditId     String      @db.VarChar(30)
-  promptId    String      @db.VarChar(30)
-  engine      Engine
-  model       String?     @db.VarChar(191)
-  content     String      @db.LongText
-  citations   Json?
-  rawResponse Json?
-  audit       Audit       @relation(fields: [auditId], references: [id], onDelete: Cascade)
-  prompt      AuditPrompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
-  executedAt  DateTime    @default(now())
+  id               String                    @id @default(cuid()) @db.VarChar(30)
+  auditId          String                    @db.VarChar(30)
+  promptId         String                    @db.VarChar(30)
+  detectionTaskId  String?                   @db.VarChar(30)
+  revisionOfId     String?                   @db.VarChar(30)
+  engine           Engine
+  model            String?                   @db.VarChar(191)
+  content          String                    @db.LongText
+  collectionMethod CollectionMethod          @default(API)
+  searchEnabled    Boolean                   @default(false)
+  loggedIn         Boolean?
+  country          String?                   @db.VarChar(20)
+  language         String?                   @db.VarChar(20)
+  citations        Json?
+  rawResponse      Json?
+  sampledAt        DateTime?
+  audit            Audit                     @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  prompt           AuditPrompt               @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  detectionTask    DetectionTask?            @relation(fields: [detectionTaskId], references: [id], onDelete: SetNull)
+  revisionOf       Answer?                   @relation("AnswerRevisions", fields: [revisionOfId], references: [id], onDelete: SetNull)
+  revisions        Answer[]                  @relation("AnswerRevisions")
+  citationRecords  Citation[]
+  analysisVersions ResponseAnalysisVersion[]
+  executedAt       DateTime                  @default(now())
 
   @@index([auditId, engine])
   @@index([promptId])
+  @@index([detectionTaskId])
+  @@index([revisionOfId])
+}
+
+model Citation {
+  id            String   @id @default(cuid()) @db.VarChar(30)
+  answerId      String   @db.VarChar(30)
+  originalUrl   String   @db.VarChar(1500)
+  normalizedUrl String   @db.VarChar(1500)
+  domain        String   @db.VarChar(191)
+  title         String?  @db.Text
+  position      Int?
+  official      Boolean  @default(true)
+  isOwnedDomain Boolean  @default(false)
+  answer        Answer   @relation(fields: [answerId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+
+  @@index([answerId, position])
+  @@index([domain])
+}
+
+model ResponseAnalysisVersion {
+  id                String               @id @default(cuid()) @db.VarChar(30)
+  answerId          String               @db.VarChar(30)
+  version           Int
+  targetMentioned   Boolean
+  targetRecommended Boolean
+  targetPosition    Int?
+  sentiment         String?              @db.VarChar(30)
+  factRisk          Boolean              @default(false)
+  evidenceQuotes    Json
+  confidence        Float
+  ruleVersion       String               @db.VarChar(50)
+  modelVersion      String?              @db.VarChar(100)
+  reviewStatus      AnalysisReviewStatus @default(AUTO_ACCEPTED)
+  reviewedById      String?              @db.VarChar(30)
+  reviewReason      String?              @db.Text
+  answer            Answer               @relation(fields: [answerId], references: [id], onDelete: Cascade)
+  createdAt         DateTime             @default(now())
+  reviewedAt        DateTime?
+
+  @@unique([answerId, version])
+  @@index([reviewStatus, createdAt])
+}
+
+model AuditIssue {
+  id               String        @id @default(cuid()) @db.VarChar(30)
+  brandId          String        @db.VarChar(30)
+  snapshotId       String?       @db.VarChar(30)
+  ruleCode         String        @db.VarChar(10)
+  ruleVersion      String        @db.VarChar(30)
+  layer            IssueLayer
+  severity         Severity
+  status           IssueStatus   @default(OPEN)
+  title            String        @db.VarChar(255)
+  evidence         Json
+  affectedUrls     Json
+  affectedQueryIds Json?
+  recommendation   String        @db.Text
+  detectionMethod  String        @db.VarChar(30)
+  brand            Brand         @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  snapshot         PageSnapshot? @relation(fields: [snapshotId], references: [id], onDelete: SetNull)
+  firstDetectedAt  DateTime      @default(now())
+  lastVerifiedAt   DateTime?
+
+  @@index([brandId, status, severity])
+  @@index([snapshotId])
+  @@index([ruleCode, ruleVersion])
+}
+
+model OptimizationTask {
+  id                  String                 @id @default(cuid()) @db.VarChar(30)
+  brandId             String                 @db.VarChar(30)
+  sourceAuditId       String?                @db.VarChar(30)
+  mergeFingerprint    String                 @db.Char(64)
+  type                OptimizationTaskType
+  priority            Severity
+  status              OptimizationTaskStatus @default(TODO)
+  title               String                 @db.VarChar(255)
+  targetUrl           String?                @db.VarChar(1000)
+  suggestedUrl        String?                @db.VarChar(1000)
+  currentProblem      String                 @db.Text
+  action              String                 @db.Text
+  suggestedPosition   String?                @db.VarChar(255)
+  contentRequirements Json?
+  prohibitedClaims    Json?
+  acceptanceChecklist Json
+  expectedMetrics     Json?
+  assignee            String?                @db.VarChar(191)
+  note                String?                @db.Text
+  dismissReason       String?                @db.Text
+  brand               Brand                  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  sourceAudit         Audit?                 @relation(fields: [sourceAuditId], references: [id], onDelete: SetNull)
+  evidence            TaskEvidence[]
+  verifications       TaskVerification[]
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@unique([brandId, mergeFingerprint])
+  @@index([brandId, status, priority])
+  @@index([sourceAuditId])
+}
+
+model TaskEvidence {
+  id        String           @id @default(cuid()) @db.VarChar(30)
+  taskId    String           @db.VarChar(30)
+  type      String           @db.VarChar(30)
+  sourceId  String?          @db.VarChar(30)
+  sourceUrl String?          @db.VarChar(1000)
+  quote     String?          @db.Text
+  metadata  Json?
+  task      OptimizationTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+
+  @@index([taskId, type])
+}
+
+model TaskVerification {
+  id               String             @id @default(cuid()) @db.VarChar(30)
+  taskId           String             @db.VarChar(30)
+  submittedUrl     String             @db.VarChar(1000)
+  submittedNote    String?            @db.Text
+  completedAt      DateTime?
+  releaseReference String?            @db.VarChar(1000)
+  beforeSnapshotId String?            @db.VarChar(30)
+  afterSnapshotId  String?            @db.VarChar(30)
+  checkResults     Json?
+  status           VerificationStatus @default(PENDING)
+  verifiedAt       DateTime?
+  task             OptimizationTask   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdAt        DateTime           @default(now())
+
+  @@index([taskId, createdAt])
+  @@index([status, createdAt])
+}
+
+model RetestComparison {
+  id                    String            @id @default(cuid()) @db.VarChar(30)
+  brandId               String            @db.VarChar(30)
+  baselineAuditId       String            @db.VarChar(30)
+  retestAuditId         String            @db.VarChar(30)
+  outcome               ComparisonOutcome
+  comparableSampleCount Int
+  excludedSampleCount   Int               @default(0)
+  metrics               Json
+  exclusionReasons      Json?
+  brand                 Brand             @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  baselineAudit         Audit             @relation("BaselineComparison", fields: [baselineAuditId], references: [id], onDelete: Restrict)
+  retestAudit           Audit             @relation("RetestComparison", fields: [retestAuditId], references: [id], onDelete: Restrict)
+  createdAt             DateTime          @default(now())
+
+  @@unique([baselineAuditId, retestAuditId])
+  @@index([brandId, createdAt])
+}
+
+model Subscription {
+  id           String             @id @default(cuid()) @db.VarChar(30)
+  userId       String             @db.VarChar(30)
+  name         String             @db.VarChar(100)
+  status       SubscriptionStatus @default(ACTIVE)
+  totalCredits Int
+  startsAt     DateTime
+  expiresAt    DateTime
+  createdById  String?            @db.VarChar(30)
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  @@index([userId, status, expiresAt])
+}
+
+model CreditLedger {
+  id             String           @id @default(cuid()) @db.VarChar(30)
+  userId         String           @db.VarChar(30)
+  auditId        String?          @db.VarChar(30)
+  type           CreditLedgerType
+  amount         Int
+  balanceAfter   Int
+  idempotencyKey String           @unique @db.VarChar(191)
+  reason         String?          @db.Text
+  createdById    String?          @db.VarChar(30)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  audit          Audit?           @relation(fields: [auditId], references: [id], onDelete: SetNull)
+  createdAt      DateTime         @default(now())
+
+  @@index([userId, createdAt])
+  @@index([auditId])
+}
+
+model ReportVersion {
+  id          String       @id @default(cuid()) @db.VarChar(30)
+  auditId     String       @db.VarChar(30)
+  version     Int
+  status      ReportStatus @default(PROCESSING)
+  payload     Json?
+  audit       Audit        @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  createdAt   DateTime     @default(now())
+  completedAt DateTime?
+
+  @@unique([auditId, version])
+  @@index([status, createdAt])
+}
+
+model AdminAuditLog {
+  id          String   @id @default(cuid()) @db.VarChar(30)
+  actorId     String   @db.VarChar(30)
+  action      String   @db.VarChar(100)
+  entityType  String   @db.VarChar(100)
+  entityId    String?  @db.VarChar(30)
+  reason      String?  @db.Text
+  beforeValue Json?
+  afterValue  Json?
+  createdAt   DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
 }

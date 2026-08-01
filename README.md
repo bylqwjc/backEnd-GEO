@@ -1,21 +1,51 @@
 # backEnd-GEO
 
 Independent Next.js + TypeScript API service for GEO Pulse. It runs on port
-`3001` and stores application data in the local MariaDB server.
+`3001`, stores business data in MariaDB, and sends long-running work to a
+BullMQ worker backed by Redis.
 
 ## Local setup
 
-1. Start the Windows `MariaDB` service.
-2. Run `database/init.sql` in Navicat.
-3. Copy `.env.example` to `.env` and replace `YOUR_URL_ENCODED_PASSWORD`.
+1. Start the Windows `MariaDB` service and a Redis 6+ instance.
+2. Run `database/init.sql` in Navicat for a new database.
+3. Copy `.env.example` to `.env` and replace the database password.
 4. Install dependencies with `pnpm install`.
-5. Create or update the tables with `pnpm db:migrate`.
+5. Apply committed migrations with `pnpm db:migrate`.
 6. Start the API with `pnpm dev`.
+7. In another terminal, start the worker with `pnpm worker:dev`.
 
 The health endpoint is `http://localhost:3001/api/health`.
+
+## Doubao API
+
+The collection worker includes a Volcengine Ark adapter for Doubao. Configure
+these values in `.env` before starting the worker:
+
+```dotenv
+DOUBAO_API_KEY="your-volcengine-ark-api-key"
+DOUBAO_API_BASE_URL="https://ark.cn-beijing.volces.com/api/v3"
+DOUBAO_MODEL="doubao-seed-2-1-turbo-260628"
+DOUBAO_MAX_OUTPUT_TOKENS="1200"
+DOUBAO_TIMEOUT_MS="180000"
+```
+
+`ARK_API_KEY` is accepted as an alternative to `DOUBAO_API_KEY`. Keep the key
+only in `.env`; never expose it through a `NEXT_PUBLIC_` variable.
+The adapter uses Ark's `/responses` endpoint. Automatic Doubao monitoring sends
+each prompt as a standalone request with the public `web_search` tool, one
+keyword, and at most one tool call. It does not send prior response IDs,
+conversation history, account identifiers, or brand profile facts. Provider
+usage metadata and URL citations are stored with the raw answer.
 
 ## Authentication
 
 The API provides register, login, current-user, and logout endpoints under
 `/api/auth`. Passwords are stored as bcrypt hashes and sessions use revocable
-HttpOnly cookies. Audit and brand data are isolated by user.
+HttpOnly cookies. Audit and project data are isolated by user.
+
+## Background jobs
+
+Queue payloads are validated with Zod. Platform adapters run only in the
+worker; the browser and Next.js route handlers never hold platform keys or run
+full detection batches. Until an official adapter is registered, detection
+tasks use the manual collection path rather than generating simulated answers.
