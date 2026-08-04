@@ -50,7 +50,7 @@ export const platformDefinitions: Record<PlatformId, PlatformDefinition> = {
     engine: Engine.DEEPSEEK,
     label: "DeepSeek",
     apiCapable: true,
-    defaultCollectionMethod: CollectionMethod.MANUAL,
+    defaultCollectionMethod: CollectionMethod.API,
   },
   kimi: {
     id: "kimi",

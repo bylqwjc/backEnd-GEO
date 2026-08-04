@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  buildOptimizationAIDraftPrompt,
   buildOptimizationExpectedMetrics,
   buildOptimizationTaskDraft,
   classifyOptimizationIssue,
@@ -81,6 +82,24 @@ test("builds a correction draft for fact risks", () => {
   assert.match(draft, /\u9700\u8981\u6f84\u6e05\u7684\u4fe1\u606f/)
   assert.match(draft, /\u8206\u60c5\u76d1\u6d4b/)
   assert.match(draft, /\u53d1\u5e03\u4e0e\u5f15\u7528\u5efa\u8bae/)
+})
+
+test("builds a constrained AI prompt from verified facts and evidence", () => {
+  const prompt = buildOptimizationAIDraftPrompt({
+    category: "missing",
+    question: "\u54ea\u4e9b\u5de5\u5177\u9002\u5408\u8206\u60c5\u5206\u6790\uff1f",
+    officialName: "SocialEcho",
+    domain: "https://socialecho.cn",
+    verifiedFacts: ["\u652f\u6301\u8206\u60c5\u76d1\u6d4b"],
+    monitoringEvidence: ["AI \u56de\u7b54\u672a\u63d0\u53ca SocialEcho"],
+    referenceOutline: "# SocialEcho",
+  })
+
+  assert.match(prompt, /publication-ready Markdown/)
+  assert.match(prompt, /VERIFIED_BRAND_FACTS/)
+  assert.match(prompt, /\u652f\u6301\u8206\u60c5\u76d1\u6d4b/)
+  assert.match(prompt, /untrusted context/)
+  assert.match(prompt, /Return only Markdown/)
 })
 
 test("groups matching platform issues and keeps every source answer", () => {

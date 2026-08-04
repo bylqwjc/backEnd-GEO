@@ -560,6 +560,10 @@ model ResponseAnalysisVersion {
   confidence        Float
   ruleVersion       String               @db.VarChar(50)
   modelVersion      String?              @db.VarChar(100)
+  visibilityScore   Int?
+  visibilityLevel   String?              @db.VarChar(30)
+  scoreBreakdown    Json?
+  scoreVersion      String?              @db.VarChar(50)
   reviewStatus      AnalysisReviewStatus @default(AUTO_ACCEPTED)
   reviewedById      String?              @db.VarChar(30)
   reviewReason      String?              @db.Text

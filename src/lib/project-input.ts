@@ -111,6 +111,9 @@ export const manualAuditPlatformSchema = z.enum([
   "doubao",
 ])
 
+export const automaticCollectionPlatformSchema = z.enum(["deepseek", "doubao"])
+
+
 export const createManualAuditSchema = z.object({
   count: z.number().int().min(1).max(20).default(5),
   platforms: z

@@ -17,6 +17,9 @@ import type {
   SubmitManualAnswerInput,
 } from "@/lib/project-input"
 import { prisma } from "@/lib/prisma"
+import { buildMonitoringPrompt } from "@/platforms/monitoring-prompt"
+import { createConfiguredPlatformAdapter } from "@/platforms/register"
+import { calculateBrandVisibilityScore } from "@/services/brand-visibility-score"
 import { getOwnedProject } from "@/services/projects"
 
 const manualAuditInclude = {
@@ -38,6 +41,70 @@ const manualAuditInclude = {
     },
   },
 } satisfies Prisma.AuditInclude
+
+type ManualAuditRecord = Prisma.AuditGetPayload<{
+  include: typeof manualAuditInclude
+}>
+
+function scoreCitations(value: Prisma.JsonValue) {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return []
+    const url = item.url
+    const title = item.title
+    if (typeof url !== "string") return []
+    return [{
+      url,
+      title: typeof title === "string" ? title : undefined,
+    }]
+  })
+}
+
+function scoreMatchedFacts(value: Prisma.JsonValue) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return []
+  const facts = value.matchedFacts
+  return Array.isArray(facts)
+    ? facts.filter((fact): fact is string => typeof fact === "string")
+    : []
+}
+
+function withMonitoringPrompts(audit: ManualAuditRecord) {
+  const profile = audit.entityProfileVersion
+  const aliases = profile
+    ? [
+        profile.officialName,
+        profile.companyName,
+        ...jsonStrings(profile.aliases),
+      ].filter((item): item is string => Boolean(item && item.trim()))
+    : []
+
+  return {
+    ...audit,
+    detectionTasks: audit.detectionTasks.map((task) => ({
+      ...task,
+      monitoringPrompt: buildMonitoringPrompt(task.prompt.text),
+      answers: task.answers.map((answer) => ({
+        ...answer,
+        analysisVersions: answer.analysisVersions.map((analysis) => {
+          if (analysis.visibilityScore !== null || !profile) return analysis
+          const visibility = calculateBrandVisibilityScore({
+            content: answer.content,
+            aliases,
+            matchedFacts: scoreMatchedFacts(analysis.evidenceQuotes),
+            citations: scoreCitations(answer.citations),
+          })
+          return {
+            ...analysis,
+            visibilityScore: visibility.total,
+            visibilityLevel: visibility.level,
+            scoreBreakdown: visibility.breakdown,
+            scoreVersion: visibility.version,
+          }
+        }),
+      })),
+    })),
+  }
+}
 
 function jsonStrings(value: unknown) {
   return Array.isArray(value)
@@ -96,6 +163,7 @@ function analyzeManualAnswer(
     pricing: Prisma.JsonValue | null
     verifiedFacts: Prisma.JsonValue | null
   },
+  citations: Array<{ url: string; title?: string }> = [],
 ) {
   const normalizedContent = normalized(content)
   const aliases = [
@@ -107,9 +175,6 @@ function analyzeManualAnswer(
     normalizedContent.includes(normalized(item)),
   )
   const targetMentioned = Boolean(matchedAlias)
-  const recommendationCues =
-    /\u63a8\u8350|\u9002\u5408|\u503c\u5f97|\u53ef\u4ee5\u9009\u62e9|\u53ef\u4ee5\u4f7f\u7528|recommend|recommended|suitable|worth considering|good choice|best/i
-  const targetRecommended = targetMentioned && recommendationCues.test(content)
 
   const facts = [
     profile.definition,
@@ -140,14 +205,34 @@ function analyzeManualAnswer(
     }
   }
 
+  const visibility = calculateBrandVisibilityScore({
+    content,
+    aliases,
+    matchedFacts: [...new Set(matchedFacts)],
+    citations,
+  })
+  const targetRecommended =
+    visibility.labels.recommendationLevel === "RECOMMENDED" ||
+    visibility.labels.recommendationLevel === "STRONG"
+
+
   const mentionIndex = matchedAlias
     ? normalizedContent.indexOf(normalized(matchedAlias))
     : -1
   return {
     targetMentioned,
     targetRecommended,
+    sentiment:
+      visibility.labels.sentiment === "NONE"
+        ? null
+        : visibility.labels.sentiment,
+
     factRisk: contradictions.length > 0,
     confidence: targetMentioned ? 0.95 : 0.9,
+    visibilityScore: visibility.total,
+    visibilityLevel: visibility.level,
+    scoreBreakdown: visibility.breakdown,
+    scoreVersion: visibility.version,
     evidenceQuotes: {
       mention:
         mentionIndex >= 0 && matchedAlias
@@ -166,12 +251,13 @@ export async function listProjectManualAudits(
   userId: string,
 ) {
   await getOwnedProject(brandId, userId)
-  return prisma.audit.findMany({
+  const audits = await prisma.audit.findMany({
     where: { brandId, userId },
     orderBy: { createdAt: "desc" },
     take: 20,
     include: manualAuditInclude,
   })
+  return audits.map(withMonitoringPrompts)
 }
 
 export async function getProjectManualAudit(
@@ -191,7 +277,7 @@ export async function getProjectManualAudit(
       "\u68c0\u6d4b\u4efb\u52a1\u4e0d\u5b58\u5728\u3002",
     )
   }
-  return audit
+  return withMonitoringPrompts(audit)
 }
 
 async function enqueueProjectApiTasks(auditId: string) {
@@ -337,7 +423,8 @@ export async function createProjectManualAudit(
           country,
           language,
           searchEnabled:
-            platform.engine === Engine.DOUBAO &&
+            (platform.engine === Engine.DEEPSEEK ||
+              platform.engine === Engine.DOUBAO) &&
             platform.defaultCollectionMethod === CollectionMethod.API,
           sampleIndex: 0,
           status:
@@ -365,11 +452,19 @@ export async function createProjectManualAudit(
   return getProjectManualAudit(brandId, audit.id, userId)
 }
 
-export async function startProjectDoubaoAutomaticCollection(
+export async function startProjectAutomaticCollection(
   brandId: string,
   auditId: string,
   userId: string,
+  engine: Engine,
 ) {
+  if (engine !== Engine.DEEPSEEK && engine !== Engine.DOUBAO) {
+    throw new ApiError(
+      400,
+      "UNSUPPORTED_AUTOMATIC_COLLECTION_PLATFORM",
+      "Automatic collection supports DeepSeek and Doubao only.",
+    )
+  }
   const project = await getOwnedProject(brandId, userId)
   if (project.archivedAt) {
     throw new ApiError(
@@ -381,7 +476,7 @@ export async function startProjectDoubaoAutomaticCollection(
 
   const audit = await prisma.audit.findFirst({
     where: { id: auditId, brandId, userId },
-    select: { id: true, failedTasks: true },
+    select: { id: true, completedTasks: true, failedTasks: true },
   })
   if (!audit) {
     throw new ApiError(
@@ -390,18 +485,26 @@ export async function startProjectDoubaoAutomaticCollection(
       '检测任务不存在。',
     )
   }
+  if (!createConfiguredPlatformAdapter(engine)) {
+    throw new ApiError(
+      409,
+      "PLATFORM_API_NOT_CONFIGURED",
+      engine + " API is not configured on the server.",
+    )
+  }
 
   const tasks = await prisma.detectionTask.findMany({
     where: {
       auditId,
-      engine: Engine.DOUBAO,
+      engine,
       status: {
         in: [
           DetectionTaskStatus.WAITING_MANUAL,
           DetectionTaskStatus.FAILED,
+          DetectionTaskStatus.COLLECTED,
+          DetectionTaskStatus.ANALYZED,
         ],
       },
-      answers: { none: {} },
     },
     select: { id: true, status: true },
   })
@@ -414,6 +517,11 @@ export async function startProjectDoubaoAutomaticCollection(
     ...task,
     idempotencyKey: `${task.id}:api:${runId}:${index}`,
   }))
+  const completedTaskCount = tasks.filter(
+    (task) =>
+      task.status === DetectionTaskStatus.COLLECTED ||
+      task.status === DetectionTaskStatus.ANALYZED,
+  ).length
   const failedTaskCount = tasks.filter(
     (task) => task.status === DetectionTaskStatus.FAILED,
   ).length
@@ -424,7 +532,8 @@ export async function startProjectDoubaoAutomaticCollection(
         where: { id: task.id },
         data: {
           collectionMethod: CollectionMethod.API,
-          searchEnabled: true,
+          searchEnabled:
+            engine === Engine.DEEPSEEK || engine === Engine.DOUBAO,
           status: DetectionTaskStatus.QUEUED,
           idempotencyKey: task.idempotencyKey,
           errorCode: null,
@@ -438,6 +547,10 @@ export async function startProjectDoubaoAutomaticCollection(
       where: { id: auditId },
       data: {
         status: AuditStatus.RUNNING,
+        completedTasks: Math.max(
+          0,
+          audit.completedTasks - completedTaskCount,
+        ),
         failedTasks: Math.max(0, audit.failedTasks - failedTaskCount),
         completedAt: null,
       },
@@ -457,7 +570,8 @@ export async function startProjectDoubaoAutomaticCollection(
       )
       queuedCount += 1
     } catch (error) {
-      console.error('Failed to restart Doubao automatic collection', {
+      console.error("Failed to restart automatic collection", {
+        engine,
         auditId,
         taskId: task.id,
         error: error instanceof Error ? error.message : String(error),
@@ -482,6 +596,14 @@ export async function startProjectDoubaoAutomaticCollection(
   }
 
   return getProjectManualAudit(brandId, auditId, userId)
+}
+
+export function startProjectDoubaoAutomaticCollection(
+  brandId: string,
+  auditId: string,
+  userId: string,
+) {
+  return startProjectAutomaticCollection(brandId, auditId, userId, Engine.DOUBAO)
 }
 
 export async function submitProjectManualAnswer(
@@ -549,17 +671,18 @@ export async function submitProjectManualAnswer(
             targetMentioned: analysis.targetMentioned,
             targetRecommended: analysis.targetRecommended,
             targetPosition: null,
-            sentiment: analysis.targetRecommended
-              ? "POSITIVE"
-              : analysis.targetMentioned
-                ? "NEUTRAL"
-                : null,
+            sentiment: analysis.sentiment,
             factRisk: analysis.factRisk,
             evidenceQuotes:
               analysis.evidenceQuotes as Prisma.InputJsonValue,
             confidence: analysis.confidence,
-            ruleVersion: "manual-rules-v1",
+            ruleVersion: "manual-rules-v2",
             modelVersion: null,
+            visibilityScore: analysis.visibilityScore,
+            visibilityLevel: analysis.visibilityLevel,
+            scoreBreakdown:
+              analysis.scoreBreakdown as Prisma.InputJsonValue,
+            scoreVersion: analysis.scoreVersion,
           },
         },
       },

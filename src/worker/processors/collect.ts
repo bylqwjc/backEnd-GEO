@@ -4,6 +4,7 @@ import {
   AuditStatus,
   CollectionMethod,
   DetectionTaskStatus,
+  Engine,
   Prisma,
 } from "@prisma/client"
 import type { Job } from "bullmq"
@@ -13,6 +14,17 @@ import { prisma } from "@/lib/prisma"
 import { getPlatformAdapter } from "@/platforms/registry"
 import { analyzeManualAnswer } from "@/services/project-manual-audits"
 
+export function effectiveSearchEnabled(engine: Engine, configured: boolean) {
+  return engine === Engine.DEEPSEEK || configured
+}
+
+export function isRunnableCollectionStatus(status: DetectionTaskStatus) {
+  return (
+    status === DetectionTaskStatus.QUEUED ||
+    status === DetectionTaskStatus.RETRYING
+  )
+}
+
 export function isRetryableCollectionFailure(
   code: string,
   status: number | null,
@@ -20,6 +32,8 @@ export function isRetryableCollectionFailure(
   return (
     code === 'DOUBAO_NETWORK_ERROR' ||
     code === 'DOUBAO_EMPTY_RESPONSE' ||
+    code === 'DEEPSEEK_NETWORK_ERROR' ||
+    code === 'DEEPSEEK_EMPTY_RESPONSE' ||
     status === 429 ||
     (status !== null && status >= 500)
   )
@@ -37,7 +51,7 @@ export async function processCollectionJob(job: Job<CollectionJob>) {
   })
 
   if (!task) throw new Error(`Detection task ${detectionTaskId} does not exist.`)
-  if (task.status === DetectionTaskStatus.ANALYZED || task.answers.length > 0) {
+  if (!isRunnableCollectionStatus(task.status)) {
     return { detectionTaskId, skipped: true }
   }
 
@@ -69,24 +83,35 @@ export async function processCollectionJob(job: Job<CollectionJob>) {
     return { detectionTaskId, waitingManual: true }
   }
 
-  await prisma.detectionTask.update({
-    where: { id: task.id },
+  const searchEnabled = effectiveSearchEnabled(
+    task.engine,
+    task.searchEnabled,
+  )
+
+  const claimed = await prisma.detectionTask.updateMany({
+    where: {
+      id: task.id,
+      status: {
+        in: [DetectionTaskStatus.QUEUED, DetectionTaskStatus.RETRYING],
+      },
+    },
     data: {
       status: DetectionTaskStatus.RUNNING,
+      searchEnabled,
       attemptCount: { increment: 1 },
       startedAt: task.startedAt ?? new Date(),
       errorCode: null,
       errorMessage: null,
     },
   })
-
+  if (claimed.count === 0) return { detectionTaskId, skipped: true }
   const result = await adapter
     .run({
       taskId: task.id,
       prompt: task.prompt.text,
       country: task.country,
       language: task.language,
-      searchEnabled: task.searchEnabled,
+      searchEnabled,
     })
     .catch(async (error: unknown) => {
       const attempts = job.opts.attempts ?? 1
@@ -163,66 +188,99 @@ export async function processCollectionJob(job: Job<CollectionJob>) {
   if (!result.answer.trim()) throw new Error("Platform returned an empty answer.")
 
   const profile = task.audit.entityProfileVersion
-  const analysis = profile ? analyzeManualAnswer(result.answer, profile) : null
+  const analysis = profile ? analyzeManualAnswer(result.answer, profile, result.citations) : null
+  const analysisRecord = analysis
+    ? {
+        version: 1,
+        targetMentioned: analysis.targetMentioned,
+        targetRecommended: analysis.targetRecommended,
+        targetPosition: null,
+        sentiment: analysis.sentiment,
+        factRisk: analysis.factRisk,
+        evidenceQuotes: analysis.evidenceQuotes as Prisma.InputJsonValue,
+        confidence: analysis.confidence,
+        ruleVersion: "api-rules-v2",
+        modelVersion: result.productOrModel,
+        visibilityScore: analysis.visibilityScore,
+        visibilityLevel: analysis.visibilityLevel,
+        scoreBreakdown:
+          analysis.scoreBreakdown as Prisma.InputJsonValue,
+        scoreVersion: analysis.scoreVersion,
+      }
+    : null
+  const citationRecords = result.citations.map((citation, index) => {
+    const url = new URL(citation.url)
+    return {
+      originalUrl: citation.url,
+      normalizedUrl: url.toString(),
+      domain: url.hostname.toLowerCase(),
+      title: citation.title,
+      position: index + 1,
+      official: true,
+    }
+  })
 
   await prisma.$transaction(async (transaction) => {
     const existing = await transaction.answer.findFirst({
       where: { detectionTaskId: task.id },
+      orderBy: { executedAt: "desc" },
       select: { id: true },
     })
-    if (existing) return
 
-    await transaction.answer.create({
-      data: {
-        auditId: task.auditId,
-        promptId: task.promptId,
-        detectionTaskId: task.id,
-        engine: task.engine,
-        model: result.productOrModel,
-        content: result.answer,
-        collectionMethod: CollectionMethod.API,
-        searchEnabled: task.searchEnabled,
-        country: task.country,
-        language: task.language,
-        sampledAt: result.sampledAt,
-        rawResponse: result.raw as object | undefined,
-        citations: result.citations,
-        analysisVersions: analysis
-          ? {
-              create: {
-                version: 1,
-                targetMentioned: analysis.targetMentioned,
-                targetRecommended: analysis.targetRecommended,
-                targetPosition: null,
-                sentiment: analysis.targetRecommended
-                  ? "POSITIVE"
-                  : analysis.targetMentioned
-                    ? "NEUTRAL"
-                    : null,
-                factRisk: analysis.factRisk,
-                evidenceQuotes:
-                  analysis.evidenceQuotes as Prisma.InputJsonValue,
-                confidence: analysis.confidence,
-                ruleVersion: "api-rules-v1",
-                modelVersion: result.productOrModel,
-              },
-            }
-          : undefined,
-        citationRecords: {
-          create: result.citations.map((citation, index) => {
-            const url = new URL(citation.url)
-            return {
-              originalUrl: citation.url,
-              normalizedUrl: url.toString(),
-              domain: url.hostname.toLowerCase(),
-              title: citation.title,
-              position: index + 1,
-              official: true,
-            }
-          }),
+    if (existing) {
+      await transaction.responseAnalysisVersion.deleteMany({
+        where: { answerId: existing.id },
+      })
+      await transaction.citation.deleteMany({
+        where: { answerId: existing.id },
+      })
+      await transaction.answer.update({
+        where: { id: existing.id },
+        data: {
+          model: result.productOrModel,
+          content: result.answer,
+          collectionMethod: CollectionMethod.API,
+          searchEnabled,
+          country: task.country,
+          language: task.language,
+          sampledAt: result.sampledAt,
+          executedAt: result.sampledAt,
+          rawResponse: result.raw as object | undefined,
+          citations: result.citations,
+          analysisVersions: analysisRecord
+            ? { create: analysisRecord }
+            : undefined,
+          citationRecords: {
+            create: citationRecords,
+          },
         },
-      },
-    })
+      })
+    } else {
+      await transaction.answer.create({
+        data: {
+          auditId: task.auditId,
+          promptId: task.promptId,
+          detectionTaskId: task.id,
+          engine: task.engine,
+          model: result.productOrModel,
+          content: result.answer,
+          collectionMethod: CollectionMethod.API,
+          searchEnabled,
+          country: task.country,
+          language: task.language,
+          sampledAt: result.sampledAt,
+          executedAt: result.sampledAt,
+          rawResponse: result.raw as object | undefined,
+          citations: result.citations,
+          analysisVersions: analysisRecord
+            ? { create: analysisRecord }
+            : undefined,
+          citationRecords: {
+            create: citationRecords,
+          },
+        },
+      })
+    }
     await transaction.detectionTask.update({
       where: { id: task.id },
       data: {

@@ -3,6 +3,7 @@ import type { Engine } from "@prisma/client"
 export type PlatformRequest = {
   taskId: string
   prompt: string
+  promptMode?: "monitoring" | "direct"
   country: string
   language: string
   searchEnabled: boolean

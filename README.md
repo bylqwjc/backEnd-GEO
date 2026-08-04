@@ -37,6 +37,24 @@ keyword, and at most one tool call. It does not send prior response IDs,
 conversation history, account identifiers, or brand profile facts. Provider
 usage metadata and URL citations are stored with the raw answer.
 
+## DeepSeek API
+
+Automatic DeepSeek monitoring uses the official Responses API and its
+server-side web_search tool. Search is forced for monitoring requests, while
+direct content-generation requests continue to use Chat Completions without
+search. The exact monitoring prompt returned to the frontend is sent as the
+Responses API input without an additional application system message.
+
+Set DEEPSEEK_SEARCH_MODEL separately from DEEPSEEK_MODEL. The default is
+deepseek-v4-flash because the official Responses API documentation currently
+lists it as the supported model. URL citations returned in output annotations
+are stored with the answer.
+
+Official references:
+
+- https://api-docs.deepseek.com/guides/responses_api
+- https://api-docs.deepseek.com/api/create-response
+
 ## Authentication
 
 The API provides register, login, current-user, and logout endpoints under

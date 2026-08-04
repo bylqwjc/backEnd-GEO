@@ -6,11 +6,14 @@ import type {
   PlatformRequest,
   PlatformResult,
 } from '@/platforms/adapter'
+import { buildMonitoringPrompt } from '@/platforms/monitoring-prompt'
+
+export { buildMonitoringPrompt as buildDoubaoMonitoringPrompt } from '@/platforms/monitoring-prompt'
 
 export const DEFAULT_DOUBAO_API_BASE_URL =
   'https://ark.cn-beijing.volces.com/api/v3'
 export const DEFAULT_DOUBAO_MODEL = 'doubao-seed-2-1-turbo-260628'
-export const DEFAULT_DOUBAO_MAX_OUTPUT_TOKENS = 1_200
+export const DEFAULT_DOUBAO_MAX_OUTPUT_TOKENS = 4_096
 export const DEFAULT_DOUBAO_TIMEOUT_MS = 180_000
 
 const arkErrorSchema = z
@@ -44,6 +47,14 @@ const responseContentSchema = z
 const responsesApiSchema = z
   .object({
     model: z.string().optional(),
+    status: z.string().optional(),
+    incomplete_details: z
+      .object({
+        reason: z.string().optional(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
     output_text: z.string().optional(),
     output: z
       .array(
@@ -119,12 +130,14 @@ function languageInstruction(
     instructions.push(
       'Treat this as a standalone, unpersonalized monitoring query.',
       'Do not use or infer prior conversations, account history, user profiles, or undisclosed brand facts.',
-      'Use web_search once before answering and base the answer on public web results.',
+      'Use web_search before answering and verify the answer with multiple independent searches when needed.',
+      'Prefer official product websites and primary sources. Treat advertorials and self-published promotional claims as unverified unless corroborated.',
     )
   }
 
   return instructions.join(' ')
 }
+
 
 function isPublicHttpUrl(value: string) {
   try {
@@ -189,8 +202,14 @@ export class DoubaoAdapter implements PlatformAdapter {
         .map((item) => item.text?.trim())
         .join('\n') || parsed.data.output_text?.trim()
     if (!answer) {
+      const responseStatus = parsed.data.status?.trim()
+      const incompleteReason = parsed.data.incomplete_details?.reason?.trim()
+      const detail = [responseStatus, incompleteReason]
+        .filter(Boolean)
+        .join('/')
       throw new DoubaoApiError(
-        'Volcengine Ark returned an empty answer.',
+        'Volcengine Ark returned an empty answer' +
+          (detail ? ` (${detail}).` : '.'),
         'DOUBAO_EMPTY_RESPONSE',
         response.status,
       )
@@ -221,10 +240,14 @@ export class DoubaoAdapter implements PlatformAdapter {
   ): Promise<PlatformResult> {
     const searchOptions = input.searchEnabled
       ? {
-          tools: [{ type: 'web_search', max_keyword: 1, limit: 10 }],
-          max_tool_calls: 1,
+          tools: [{ type: 'web_search', max_keyword: 3, limit: 10 }],
+          max_tool_calls: 3,
         }
       : {}
+    const thinkingOptions =
+      input.promptMode === 'direct'
+        ? { thinking: { type: 'disabled' as const } }
+        : {}
 
     const response = await this.fetch(`${this.apiBaseUrl}/responses`, {
       method: 'POST',
@@ -250,11 +273,20 @@ export class DoubaoAdapter implements PlatformAdapter {
           },
           {
             role: 'user',
-            content: [{ type: 'input_text', text: input.prompt }],
+            content: [
+              {
+                type: 'input_text',
+                text:
+                  input.promptMode === 'direct'
+                    ? input.prompt.trim()
+                    : buildMonitoringPrompt(input.prompt),
+              },
+            ],
           },
         ],
         max_output_tokens: this.maxOutputTokens,
         stream: false,
+        ...thinkingOptions,
         ...searchOptions,
       }),
       signal,
