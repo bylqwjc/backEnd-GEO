@@ -15,7 +15,7 @@ import { getPlatformAdapter } from "@/platforms/registry"
 import { analyzeManualAnswer } from "@/services/project-manual-audits"
 
 export function effectiveSearchEnabled(engine: Engine, configured: boolean) {
-  return engine === Engine.DEEPSEEK || configured
+  return engine === Engine.DEEPSEEK || engine === Engine.KIMI || configured
 }
 
 export function isRunnableCollectionStatus(status: DetectionTaskStatus) {
@@ -34,6 +34,9 @@ export function isRetryableCollectionFailure(
     code === 'DOUBAO_EMPTY_RESPONSE' ||
     code === 'DEEPSEEK_NETWORK_ERROR' ||
     code === 'DEEPSEEK_EMPTY_RESPONSE' ||
+    code === 'KIMI_NETWORK_ERROR' ||
+    code === 'KIMI_EMPTY_RESPONSE' ||
+    code === 'KIMI_EMPTY_SEARCH_RESPONSE' ||
     status === 429 ||
     (status !== null && status >= 500)
   )

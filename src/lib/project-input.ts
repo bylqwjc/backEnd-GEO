@@ -111,7 +111,11 @@ export const manualAuditPlatformSchema = z.enum([
   "doubao",
 ])
 
-export const automaticCollectionPlatformSchema = z.enum(["deepseek", "doubao"])
+export const automaticCollectionPlatformSchema = z.enum([
+  "deepseek",
+  "kimi",
+  "doubao",
+])
 
 
 export const createManualAuditSchema = z.object({
@@ -127,11 +131,23 @@ export const createManualAuditSchema = z.object({
     .default(["doubao"]),
 })
 
+export const addAuditPlatformsSchema = z.object({
+  platforms: z
+    .array(manualAuditPlatformSchema)
+    .min(1)
+    .max(4)
+    .refine(
+      (platforms) => new Set(platforms).size === platforms.length,
+      "\u68c0\u6d4b\u5e73\u53f0\u4e0d\u80fd\u91cd\u590d\u3002",
+    ),
+})
+
 export const submitManualAnswerSchema = z.object({
   content: z.string().trim().min(10).max(100000),
 })
 
 export type CreateManualAuditInput = z.infer<typeof createManualAuditSchema>
+export type AddAuditPlatformsInput = z.infer<typeof addAuditPlatformsSchema>
 export type SubmitManualAnswerInput = z.infer<typeof submitManualAnswerSchema>
 
 export const generateOptimizationTasksSchema = z.object({

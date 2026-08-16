@@ -13,6 +13,7 @@ import { getPlatformDefinition } from "@/domain/platforms"
 import { enqueueCollection } from "@/jobs/queue"
 import { ApiError } from "@/lib/api-error"
 import type {
+  AddAuditPlatformsInput,
   CreateManualAuditInput,
   SubmitManualAnswerInput,
 } from "@/lib/project-input"
@@ -424,6 +425,7 @@ export async function createProjectManualAudit(
           language,
           searchEnabled:
             (platform.engine === Engine.DEEPSEEK ||
+              platform.engine === Engine.KIMI ||
               platform.engine === Engine.DOUBAO) &&
             platform.defaultCollectionMethod === CollectionMethod.API,
           sampleIndex: 0,
@@ -452,17 +454,154 @@ export async function createProjectManualAudit(
   return getProjectManualAudit(brandId, audit.id, userId)
 }
 
+export async function addProjectManualAuditPlatforms(
+  brandId: string,
+  auditId: string,
+  userId: string,
+  input: AddAuditPlatformsInput,
+) {
+  const project = await getOwnedProject(brandId, userId)
+  if (project.archivedAt) {
+    throw new ApiError(
+      409,
+      "PROJECT_ARCHIVED",
+      "\u5f52\u6863\u9879\u76ee\u4e0d\u80fd\u6dfb\u52a0\u68c0\u6d4b\u5e73\u53f0\u3002",
+    )
+  }
+
+  const platforms = input.platforms.map(getPlatformDefinition)
+  const result = await prisma.$transaction(async (transaction) => {
+    const audit = await transaction.audit.findFirst({
+      where: { id: auditId, brandId, userId },
+      select: {
+        id: true,
+        status: true,
+        country: true,
+        language: true,
+        configurationSnapshot: true,
+        prompts: {
+          orderBy: { position: "asc" },
+          select: { id: true },
+        },
+      },
+    })
+    if (!audit) {
+      throw new ApiError(
+        404,
+        "AUDIT_NOT_FOUND",
+        "\u68c0\u6d4b\u4efb\u52a1\u4e0d\u5b58\u5728\u3002",
+      )
+    }
+    if (!audit.prompts.length) {
+      throw new ApiError(
+        409,
+        "AUDIT_PROMPTS_REQUIRED",
+        "\u5f53\u524d\u68c0\u6d4b\u6ca1\u6709\u53ef\u7528\u95ee\u9898\u3002",
+      )
+    }
+
+    await transaction.auditEngine.createMany({
+      data: platforms.map((platform) => ({
+        auditId,
+        engine: platform.engine,
+      })),
+      skipDuplicates: true,
+    })
+
+    const createdTasks = await transaction.detectionTask.createMany({
+      data: audit.prompts.flatMap((prompt) =>
+        platforms.map((platform) => ({
+          auditId,
+          promptId: prompt.id,
+          engine: platform.engine,
+          platformProduct: platform.label,
+          collectionMethod: platform.defaultCollectionMethod,
+          country: audit.country,
+          language: audit.language,
+          searchEnabled:
+            (platform.engine === Engine.DEEPSEEK ||
+              platform.engine === Engine.KIMI ||
+              platform.engine === Engine.DOUBAO) &&
+            platform.defaultCollectionMethod === CollectionMethod.API,
+          sampleIndex: 0,
+          status:
+            platform.defaultCollectionMethod === CollectionMethod.API
+              ? DetectionTaskStatus.QUEUED
+              : DetectionTaskStatus.WAITING_MANUAL,
+          idempotencyKey: [
+            auditId,
+            prompt.id,
+            platform.engine,
+            platform.defaultCollectionMethod.toLowerCase(),
+            0,
+          ].join(":"),
+        })),
+      ),
+      skipDuplicates: true,
+    })
+    if (createdTasks.count === 0) {
+      return { addedTaskCount: 0 }
+    }
+
+    const hasApiPlatform = platforms.some(
+      (platform) =>
+        platform.defaultCollectionMethod === CollectionMethod.API,
+    )
+    const configuration: Prisma.JsonObject =
+      audit.configurationSnapshot &&
+      typeof audit.configurationSnapshot === "object" &&
+      !Array.isArray(audit.configurationSnapshot)
+        ? audit.configurationSnapshot
+        : {}
+    const configuredPlatforms = jsonStrings(configuration.platforms)
+
+    await transaction.audit.update({
+      where: { id: auditId },
+      data: {
+        responseCount: { increment: createdTasks.count },
+        totalTasks: { increment: createdTasks.count },
+        status:
+          hasApiPlatform || audit.status === AuditStatus.RUNNING
+            ? AuditStatus.RUNNING
+            : AuditStatus.WAITING_MANUAL,
+        completedAt: null,
+        configurationSnapshot: {
+          ...configuration,
+          mode: hasApiPlatform ? "HYBRID" : (configuration.mode ?? "MANUAL"),
+          platforms: [
+            ...new Set([...configuredPlatforms, ...input.platforms]),
+          ],
+        },
+      },
+    })
+    await transaction.brand.update({
+      where: { id: brandId },
+      data: { status: ProjectStatus.RUNNING },
+    })
+    return { addedTaskCount: createdTasks.count }
+  })
+
+  if (result.addedTaskCount > 0) {
+    await enqueueProjectApiTasks(auditId)
+  }
+  return getProjectManualAudit(brandId, auditId, userId)
+}
+
 export async function startProjectAutomaticCollection(
   brandId: string,
   auditId: string,
   userId: string,
   engine: Engine,
 ) {
-  if (engine !== Engine.DEEPSEEK && engine !== Engine.DOUBAO) {
+  if (
+    engine !== Engine.DEEPSEEK &&
+    engine !== Engine.KIMI &&
+    engine !== Engine.DOUBAO
+  ) {
     throw new ApiError(
       400,
       "UNSUPPORTED_AUTOMATIC_COLLECTION_PLATFORM",
-      "Automatic collection supports DeepSeek and Doubao only.",
+      "Automatic collection supports DeepSeek, Kimi, and Doubao only.",
     )
   }
   const project = await getOwnedProject(brandId, userId)
@@ -533,7 +672,9 @@ export async function startProjectAutomaticCollection(
         data: {
           collectionMethod: CollectionMethod.API,
           searchEnabled:
-            engine === Engine.DEEPSEEK || engine === Engine.DOUBAO,
+            engine === Engine.DEEPSEEK ||
+            engine === Engine.KIMI ||
+            engine === Engine.DOUBAO,
           status: DetectionTaskStatus.QUEUED,
           idempotencyKey: task.idempotencyKey,
           errorCode: null,

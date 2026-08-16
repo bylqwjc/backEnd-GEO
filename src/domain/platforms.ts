@@ -56,8 +56,8 @@ export const platformDefinitions: Record<PlatformId, PlatformDefinition> = {
     id: "kimi",
     engine: Engine.KIMI,
     label: "Kimi",
-    apiCapable: false,
-    defaultCollectionMethod: CollectionMethod.MANUAL,
+    apiCapable: true,
+    defaultCollectionMethod: CollectionMethod.API,
   },
   doubao: {
     id: "doubao",

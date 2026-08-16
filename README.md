@@ -1,12 +1,12 @@
 # backEnd-GEO
 
 Independent Next.js + TypeScript API service for GEO Pulse. It runs on port
-`3001`, stores business data in MariaDB, and sends long-running work to a
+`3001`, stores business data in MySQL, and sends long-running work to a
 BullMQ worker backed by Redis.
 
 ## Local setup
 
-1. Start the Windows `MariaDB` service and a Redis 6+ instance.
+1. Start the Windows `MySQL` service and a Redis 6+ instance.
 2. Run `database/init.sql` in Navicat for a new database.
 3. Copy `.env.example` to `.env` and replace the database password.
 4. Install dependencies with `pnpm install`.
@@ -54,6 +54,31 @@ Official references:
 
 - https://api-docs.deepseek.com/guides/responses_api
 - https://api-docs.deepseek.com/api/create-response
+
+## Kimi API
+
+Automatic Kimi monitoring uses `kimi-k3` and Moonshot's recommended Formula
+API tool channel. Configure these values before starting the worker:
+
+```dotenv
+MOONSHOT_API_KEY="your-moonshot-api-key"
+KIMI_API_BASE_URL="https://api.moonshot.cn/v1"
+KIMI_MODEL="kimi-k3"
+KIMI_SEARCH_FORMULA="moonshot/web-search:latest"
+```
+
+`KIMI_API_KEY` is accepted as an alternative to `MOONSHOT_API_KEY`. The worker
+loads the `moonshot/web-search:latest` tool definition, forces the first tool
+call, executes the Formula fiber, and returns the tool result to Kimi until a
+final answer is produced. Each API request sends the exact monitoring prompt
+shown by the frontend's copy button as the only initial message. It does not
+add account history, brand profile facts, or a separate system prompt.
+
+Official references:
+
+- https://platform.kimi.com/docs/guide/use-official-tools
+- https://platform.kimi.com/docs/guide/use-tool-choice
+- https://platform.kimi.com/docs/api/chat
 
 ## Authentication
 

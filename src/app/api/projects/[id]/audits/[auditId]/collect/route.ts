@@ -24,7 +24,7 @@ export async function POST(request: NextRequest, context: Context) {
       throw new ApiError(
         400,
         "UNSUPPORTED_AUTOMATIC_COLLECTION_PLATFORM",
-        "Automatic collection supports DeepSeek and Doubao only.",
+        "Automatic collection supports DeepSeek, Kimi, and Doubao only.",
       )
     }
     const engine = getPlatformDefinition(parsedPlatform.data).engine
