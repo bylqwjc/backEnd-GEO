@@ -5,6 +5,7 @@ import { createAuditSchema } from "@/lib/audit-input"
 import { createAudit, listAudits } from "@/lib/audits"
 import { apiJson, preflightResponse } from "@/lib/cors"
 import { getRequestUser } from "@/lib/session-cookie"
+import { ApiError } from "@/lib/api-error"
 
 export const runtime = "nodejs"
 
@@ -56,6 +57,9 @@ export async function POST(request: NextRequest) {
     )
   } catch (error) {
     console.error("Failed to create audit", error)
+    if (error instanceof ApiError) {
+      return apiJson({ error: error.message, code: error.code, details: error.details }, { status: error.status })
+    }
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       return apiJson({ error: "Audit data could not be saved." }, { status: 409 })
     }

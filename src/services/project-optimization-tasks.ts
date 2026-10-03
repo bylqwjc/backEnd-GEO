@@ -22,6 +22,7 @@ import type {
   UpdateOptimizationTaskInput,
 } from "@/lib/project-input"
 import { prisma } from "@/lib/prisma"
+import { chargeCredits, CREDIT_COSTS } from "@/services/credits"
 import type { PlatformAdapter } from "@/platforms/adapter"
 import { createConfiguredPlatformAdapter } from "@/platforms/register"
 import { getPlatformAdapter } from "@/platforms/registry"
@@ -714,6 +715,14 @@ export async function generateProjectOptimizationTasks(
         },
       })
     }
+
+    await chargeCredits(transaction, {
+      userId,
+      amount: CREDIT_COSTS.ARTICLE,
+      operation: "ARTICLE",
+      idempotencyKey: `article:${auditId}`,
+      auditId,
+    })
 
     await transaction.brand.update({
       where: { id: brandId },

@@ -18,6 +18,7 @@ import type {
   SubmitManualAnswerInput,
 } from "@/lib/project-input"
 import { prisma } from "@/lib/prisma"
+import { chargeCredits, CREDIT_COSTS } from "@/services/credits"
 import { buildMonitoringPrompt } from "@/platforms/monitoring-prompt"
 import { createConfiguredPlatformAdapter } from "@/platforms/register"
 import { calculateBrandVisibilityScore } from "@/services/brand-visibility-score"
@@ -374,6 +375,8 @@ export async function createProjectManualAudit(
 
   const language = queries[0]?.language ?? "zh"
   const country = queries[0]?.country ?? "cn"
+  const previousAuditCount = await prisma.audit.count({ where: { brandId, userId } })
+  const creditOperation = previousAuditCount > 0 ? "RETEST" : "CHECK"
   const audit = await prisma.$transaction(async (transaction) => {
     const created = await transaction.audit.create({
       data: {
@@ -411,6 +414,14 @@ export async function createProjectManualAudit(
         },
       },
       include: { prompts: { orderBy: { position: "asc" } } },
+    })
+
+    await chargeCredits(transaction, {
+      userId,
+      amount: creditOperation === "RETEST" ? CREDIT_COSTS.RETEST : CREDIT_COSTS.CHECK,
+      operation: creditOperation,
+      idempotencyKey: `check:${created.id}`,
+      auditId: created.id,
     })
 
     await transaction.detectionTask.createMany({
@@ -652,6 +663,16 @@ export async function startProjectAutomaticCollection(
   }
 
   const runId = randomUUID()
+  // Starting a new automatic monitoring run is a billable recheck. The
+  // idempotency key is unique per run, so retries of the same request do not
+  // charge twice while each intentional run is recorded separately.
+  await chargeCredits(prisma, {
+    userId,
+    amount: CREDIT_COSTS.RETEST,
+    operation: "RETEST",
+    idempotencyKey: `retest:${auditId}:${engine}:${runId}`,
+    auditId,
+  })
   const queuedTasks = tasks.map((task, index) => ({
     ...task,
     idempotencyKey: `${task.id}:api:${runId}:${index}`,

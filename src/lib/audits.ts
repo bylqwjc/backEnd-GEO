@@ -3,6 +3,7 @@ import { DetectionTaskStatus } from "@prisma/client"
 import type { CreateAuditInput } from "@/lib/audit-input"
 import { getPlatformDefinition } from "@/domain/platforms"
 import { prisma } from "@/lib/prisma"
+import { chargeCredits, CREDIT_COSTS } from "@/services/credits"
 
 function normalizeDomain(value: string) {
   const url = new URL(value)
@@ -29,6 +30,8 @@ export async function createAudit(input: CreateAuditInput, userId: string) {
         description: input.description || null,
       },
     })
+    const previousAuditCount = await transaction.audit.count({ where: { brandId: brand.id, userId } })
+    const creditOperation = previousAuditCount > 0 ? "RETEST" : "CHECK"
 
     await transaction.competitor.deleteMany({ where: { brandId: brand.id } })
     if (competitors.length > 0) {
@@ -70,6 +73,14 @@ export async function createAudit(input: CreateAuditInput, userId: string) {
         prompts: { orderBy: { position: "asc" } },
         engines: true,
       },
+    })
+
+    await chargeCredits(transaction, {
+      userId,
+      amount: creditOperation === "RETEST" ? CREDIT_COSTS.RETEST : CREDIT_COSTS.CHECK,
+      operation: creditOperation,
+      idempotencyKey: `check:${audit.id}`,
+      auditId: audit.id,
     })
 
     await transaction.detectionTask.createMany({

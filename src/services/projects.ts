@@ -130,7 +130,7 @@ export function archiveProject(id: string, userId: string) {
 
 export async function getBillingSummary(userId: string) {
   const now = new Date()
-  const [subscription, ledger, aggregate] = await Promise.all([
+  const [subscription, ledger, aggregate, costs] = await Promise.all([
     prisma.subscription.findFirst({
       where: { userId, status: "ACTIVE", startsAt: { lte: now }, expiresAt: { gt: now } },
       orderBy: { expiresAt: "desc" },
@@ -141,11 +141,13 @@ export async function getBillingSummary(userId: string) {
       take: 50,
     }),
     prisma.creditLedger.aggregate({ where: { userId }, _sum: { amount: true } }),
+    prisma.creditCost.findMany({ where: { enabled: true }, orderBy: { code: "asc" } }),
   ])
 
   return {
     subscription,
     balance: aggregate._sum.amount ?? 0,
     ledger,
+    costs,
   }
 }
